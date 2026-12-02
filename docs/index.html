@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mini-mlp: watch a tiny neural network learn</title>
+<meta name="description" content="A neural network with under 1000 parameters, written from scratch, training live in your browser.">
+<style>
+  :root {
+    --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e4e2dc;
+    --accent: #3157d5; --code-bg: #f3f1ec;
+    --c0: #e4572e; --c1: #2a9d8f; --c2: #4062bb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141416; --panel: #1c1c1f; --ink: #ececef; --muted: #9a9aa2; --line: #2e2e33;
+      --accent: #7b96ff; --code-bg: #232327;
+      --c0: #ff7a52; --c1: #3cc4b3; --c2: #7b96ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.02em; }
+  h2 { font-size: 22px; margin: 48px 0 8px; letter-spacing: -0.01em; }
+  p { margin: 0 0 12px; }
+  .lede { color: var(--muted); font-size: 18px; max-width: 680px; }
+  a { color: var(--accent); }
+  code { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; margin: 0 0 12px; }
+  pre code { background: none; padding: 0; }
+
+  .lab { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 24px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-top: 24px; }
+  @media (max-width: 760px) { .lab { grid-template-columns: 1fr; padding: 14px; } }
+  #plot { width: 100%; aspect-ratio: 1; border-radius: 8px; display: block; border: 1px solid var(--line); }
+  #loss { width: 100%; height: 140px; display: block; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 0 14px; }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  .controls { display: grid; gap: 12px; margin-top: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  label { font-size: 14px; color: var(--muted); }
+  select, input[type=range] { font: inherit; }
+  select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+  input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+  button { font: inherit; font-size: 15px; padding: 8px 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .field { display: grid; gap: 4px; }
+  .field .top { display: flex; justify-content: space-between; }
+  .val { font-variant-numeric: tabular-nums; font-size: 14px; }
+  .warn { color: var(--c0); font-size: 14px; min-height: 1.4em; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+
+  ol.steps { padding-left: 22px; }
+  ol.steps li { margin-bottom: 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  td, th { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+  .tablewrap { overflow-x: auto; }
+  footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Watch a tiny neural network learn</h1>
+  <p class="lede">This is a neural network with fewer than 1000 parameters, written from scratch with no AI libraries.
+  It's learning to tell which of three spiral arms a dot belongs to. Press <b>Train</b> and watch the coloured regions bend to fit the spirals.</p>
+
+  <section class="lab" aria-label="Interactive demo">
+    <div>
+      <canvas id="plot" width="840" height="840" aria-label="Decision regions and training points"></canvas>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--c0)"></span>arm 0</span>
+        <span><span class="dot" style="background:var(--c1)"></span>arm 1</span>
+        <span><span class="dot" style="background:var(--c2)"></span>arm 2</span>
+        <span>Shaded background = the model's guess there</span>
+      </div>
+    </div>
+    <div>
+      <div class="stats">
+        <div class="stat"><b id="sEpoch">0</b><span>training steps</span></div>
+        <div class="stat"><b id="sLoss">–</b><span>loss (lower = better)</span></div>
+        <div class="stat"><b id="sAcc">–</b><span>accuracy</span></div>
+      </div>
+      <canvas id="loss" width="500" height="140" aria-label="Loss over time"></canvas>
+      <div class="controls">
+        <div class="row">
+          <button id="btnTrain" class="primary">Train</button>
+          <button id="btnStep">One step</button>
+          <button id="btnReset">Reset weights</button>
+        </div>
+        <div class="field">
+          <div class="top"><label for="arch">Network shape</label><span class="val" id="pcount"></span></div>
+          <select id="arch">
+            <option value="">2 → 3 (no hidden layer)</option>
+            <option value="4">2 → 4 → 3</option>
+            <option value="16">2 → 16 → 3</option>
+            <option value="16,16" selected>2 → 16 → 16 → 3 (same as mlp.py)</option>
+            <option value="24,24">2 → 24 → 24 → 3</option>
+            <option value="8,8,8,8">2 → 8 → 8 → 8 → 8 → 3</option>
+          </select>
+        </div>
+        <div class="field">
+          <div class="top"><label for="lr">Learning rate (step size)</label><span class="val" id="lrVal"></span></div>
+          <input type="range" id="lr" min="-2" max="0.8" step="0.05" value="-0.30103">
+        </div>
+        <div class="field">
+          <div class="top"><label for="act">Activation function</label></div>
+          <select id="act">
+            <option value="tanh" selected>tanh (same as mlp.py)</option>
+            <option value="relu">ReLU</option>
+          </select>
+        </div>
+        <div class="field">
+          <div class="top"><label for="noise">Data noise</label><span class="val" id="noiseVal"></span></div>
+          <input type="range" id="noise" min="0" max="0.6" step="0.05" value="0.2">
+        </div>
+        <div class="warn" id="warn"></div>
+      </div>
+    </div>
+  </section>
+
+  <h2>What you're looking at</h2>
+  <p>Each dot is a training example: an <code>(x, y)</code> position plus the arm it belongs to. The network only ever sees the two numbers <code>x</code> and <code>y</code>,
+  and has to output three probabilities, one per arm. The shaded background shows which arm the network would guess for every spot on the square.</p>
+  <p>At the start the weights are random, so the guesses are nonsense. Each training step nudges all of the parameters a tiny bit in the direction that makes the
+  guesses less wrong. After a few thousand steps the regions curl around to match the spirals.</p>
+
+  <h2>How one training step works</h2>
+  <ol class="steps">
+    <li><b>Forward pass.</b> Every point goes through the layers. Each layer computes a weighted sum, <code>z = a·W + b</code>, then squashes it with
+      <code>tanh</code>. The last layer uses <code>softmax</code> to turn its three scores into probabilities that add up to 1.</li>
+    <li><b>Loss.</b> For each point we look at the probability the model gave to the <i>correct</i> arm and take <code>−log</code> of it.
+      If it was 100% sure and right, that's 0. Random guessing between 3 arms gives about 1.10, which is where training starts.</li>
+    <li><b>Backward pass (backpropagation).</b> Using the chain rule from calculus, we work backwards from the loss to find, for every single parameter,
+      "if I increase this a tiny bit, does the loss go up or down, and by how much?" That number is the <i>gradient</i>.</li>
+    <li><b>Update.</b> Move every parameter a small step against its gradient: <code>W = W − learning_rate × gradient</code>. That's gradient descent.</li>
+  </ol>
+  <p>That's the whole idea. Big models like the ones behind chatbots do exactly these four steps, just with billions of parameters instead of a few hundred.</p>
+
+  <h2>Experiments to try</h2>
+  <div class="tablewrap">
+  <table>
+    <tr><th>Try this</th><th>What you'll see</th></tr>
+    <tr><td>Shape <b>2 → 3</b> (no hidden layer)</td><td>It can only draw straight lines, so it gets stuck around 50% accuracy. Hidden layers are what let a network bend.</td></tr>
+    <tr><td>Shape <b>2 → 4 → 3</b></td><td>Too few neurons: the boundaries come out rough and it misses the ends of the spirals.</td></tr>
+    <tr><td>Learning rate all the way up</td><td>The steps are too big, so it overshoots: the loss jumps around or blows up.</td></tr>
+    <tr><td>Learning rate all the way down</td><td>Each step is tiny, so learning crawls.</td></tr>
+    <tr><td>Switch to <b>ReLU</b></td><td>The boundaries turn into straight-edged pieces, because ReLU is made of straight lines.</td></tr>
+    <tr><td>Turn the noise up</td><td>The arms overlap, so 100% accuracy becomes impossible. A model that still reaches 100% is memorising noise (overfitting).</td></tr>
+    <tr><td>Press <b>Reset weights</b> a few times</td><td>Different random starting points end up at slightly different solutions.</td></tr>
+  </table>
+  </div>
+
+  <h2>Read the code</h2>
+  <p>The Python version lives in <a href="https://github.com/KngGoldeneye/mini-mlp/blob/HEAD/mlp.py"><code>mlp.py</code></a>. It's one file, uses only NumPy, and every step is commented.
+  Run it with:</p>
+  <pre><code>pip install numpy
+python mlp.py</code></pre>
+  <p>This page runs the same network in JavaScript (view the page source to read it), so the numbers here will be close to, but not exactly the same as, the Python run.</p>
+
+  <footer>mini-mlp · a from-scratch neural network for learning · <a href="https://github.com/KngGoldeneye/mini-mlp">source on GitHub</a></footer>
+</main>
+
+<script>
+"use strict";
+// ===========================================================================
+// The same network as mlp.py, written in plain JavaScript.
+// ===========================================================================
+const MAX_PARAMS = 1000;
+const POINTS_PER_CLASS = 100, NUM_CLASSES = 3;
+
+// Small seeded random number generator, so "reset" is repeatable per seed.
+let seed = 1;
+function rand() { // mulberry32
+  seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+}
+function randn() { // normal distribution (Box-Muller)
+  return Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand());
+}
+
+// 1. DATA ---------------------------------------------------------------
+function makeSpirals(noise) {
+  const X = [], y = [];
+  for (let c = 0; c < NUM_CLASSES; c++) {
+    for (let i = 0; i < POINTS_PER_CLASS; i++) {
+      const r = i / (POINTS_PER_CLASS - 1);
+      const t = c * 4 + 4 * i / (POINTS_PER_CLASS - 1) + randn() * noise;
+      X.push([r * Math.sin(t), r * Math.cos(t)]);
+      y.push(c);
+    }
+  }
+  return { X, y };
+}
+
+// 2. PARAMETERS ---------------------------------------------------------
+// W[l][i][j]: weight from input i to neuron j of layer l. b[l][j]: bias.
+function initParams(sizes) {
+  const layers = [];
+  for (let l = 0; l < sizes.length - 1; l++) {
+    const nIn = sizes[l], nOut = sizes[l + 1];
+    const W = [], b = new Array(nOut).fill(0);
+    for (let i = 0; i < nIn; i++) {
+      W.push([]);
+      for (let j = 0; j < nOut; j++) W[i].push(randn() / Math.sqrt(nIn)); // Xavier init
+    }
+    layers.push({ W, b, nIn, nOut });
+  }
+  return layers;
+}
+const countParams = sizes => sizes.slice(1).reduce((s, n, l) => s + sizes[l] * n + n, 0);
+
+// 3. FORWARD PASS -------------------------------------------------------
+const ACT = {
+  tanh: { f: z => Math.tanh(z), df: a => 1 - a * a },       // derivative written in terms of the output a
+  relu: { f: z => (z > 0 ? z : 0), df: a => (a > 0 ? 1 : 0) },
+};
+function forward(params, x, act) {
+  let a = x;
+  const cache = [a];
+  params.forEach((L, l) => {
+    const z = new Array(L.nOut);
+    for (let j = 0; j < L.nOut; j++) {
+      let s = L.b[j];
+      for (let i = 0; i < L.nIn; i++) s += a[i] * L.W[i][j];
+      z[j] = s;
+    }
+    if (l === params.length - 1) { // softmax
+      const m = Math.max(...z);
+      const e = z.map(v => Math.exp(v - m));
+      const sum = e.reduce((p, q) => p + q, 0);
+      a = e.map(v => v / sum);
+    } else {
+      a = z.map(ACT[act].f);
+    }
+    cache.push(a);
+  });
+  return cache; // last entry = probabilities
+}
+
+// 4 + 5 + 6. LOSS, BACKWARD PASS, UPDATE (one full-batch step) ----------
+function trainStep(params, X, y, lr, act) {
+  const n = X.length;
+  const gW = params.map(L => L.W.map(row => row.map(() => 0)));
+  const gb = params.map(L => L.b.map(() => 0));
+  let loss = 0, correct = 0;
+
+  for (let k = 0; k < n; k++) {
+    const cache = forward(params, X[k], act);
+    const probs = cache[cache.length - 1];
+    loss += -Math.log(probs[y[k]] + 1e-12);
+    if (probs.indexOf(Math.max(...probs)) === y[k]) correct++;
+
+    // softmax + cross-entropy gradient: probs - one_hot(y), averaged over n
+    let dz = probs.map((p, j) => (p - (j === y[k] ? 1 : 0)) / n);
+    for (let l = params.length - 1; l >= 0; l--) {
+      const L = params[l], aPrev = cache[l];
+      for (let i = 0; i < L.nIn; i++)
+        for (let j = 0; j < L.nOut; j++) gW[l][i][j] += aPrev[i] * dz[j];
+      for (let j = 0; j < L.nOut; j++) gb[l][j] += dz[j];
+      if (l > 0) {
+        const dPrev = new Array(L.nIn);
+        for (let i = 0; i < L.nIn; i++) {
+          let s = 0;
+          for (let j = 0; j < L.nOut; j++) s += dz[j] * L.W[i][j];
+          dPrev[i] = s * ACT[act].df(aPrev[i]);
+        }
+        dz = dPrev;
+      }
+    }
+  }
+  // gradient descent: param -= lr * gradient
+  params.forEach((L, l) => {
+    for (let i = 0; i < L.nIn; i++)
+      for (let j = 0; j < L.nOut; j++) L.W[i][j] -= lr * gW[l][i][j];
+    for (let j = 0; j < L.nOut; j++) L.b[j] -= lr * gb[l][j];
+  });
+  return { loss: loss / n, acc: correct / n };
+}
+
+// ===========================================================================
+// UI
+// ===========================================================================
+const $ = id => document.getElementById(id);
+const plot = $("plot"), pctx = plot.getContext("2d");
+const lossC = $("loss"), lctx = lossC.getContext("2d");
+const state = { params: null, data: null, sizes: null, step: 0, history: [], running: false, last: null };
+
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function hexToRgb(h) {
+  const v = h.replace("#", "");
+  return [0, 2, 4].map(i => parseInt(v.slice(i, i + 2), 16));
+}
+const lr = () => Math.pow(10, +$("lr").value);
+const act = () => $("act").value;
+
+function readSizes() {
+  const hidden = $("arch").value ? $("arch").value.split(",").map(Number) : [];
+  return [2, ...hidden, NUM_CLASSES];
+}
+
+function reset(newData) {
+  state.sizes = readSizes();
+  const n = countParams(state.sizes);
+  $("pcount").textContent = n + " parameters";
+  if (n > MAX_PARAMS) { $("warn").textContent = `${n} parameters is over the ${MAX_PARAMS} limit.`; return; }
+  seed = (Math.random() * 1e9) | 0;
+  if (newData || !state.data) {
+    const dataSeed = seed; seed = 12345; // keep the same dataset for the same noise level
+    state.data = makeSpirals(+$("noise").value);
+    seed = dataSeed;
+  }
+  state.params = initParams(state.sizes);
+  state.step = 0; state.history = []; state.last = null;
+  $("warn").textContent = "";
+  updateStats(); drawPlot(); drawLoss();
+}
+
+function updateStats() {
+  $("sEpoch").textContent = state.step.toLocaleString();
+  $("sLoss").textContent = state.last ? (isFinite(state.last.loss) ? state.last.loss.toFixed(3) : "∞") : "–";
+  $("sAcc").textContent = state.last ? (state.last.acc * 100).toFixed(1) + "%" : "–";
+  $("lrVal").textContent = lr().toPrecision(2);
+  $("noiseVal").textContent = (+$("noise").value).toFixed(2);
+}
+
+const GRID = 70;
+function drawPlot() {
+  const W = plot.width, H = plot.height;
+  const colors = [css("--c0"), css("--c1"), css("--c2")].map(hexToRgb);
+  const bg = hexToRgb(css("--panel"));
+  const img = pctx.createImageData(GRID, GRID);
+  for (let gy = 0; gy < GRID; gy++) {
+    for (let gx = 0; gx < GRID; gx++) {
+      const x = -1.1 + 2.2 * (gx + 0.5) / GRID, y = 1.1 - 2.2 * (gy + 0.5) / GRID;
+      const probs = forward(state.params, [x, y], act()).at(-1);
+      // blend the three class colours by their probability, then fade toward the background
+      const o = (gy * GRID + gx) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        let v = 0;
+        for (let c = 0; c < 3; c++) v += probs[c] * colors[c][ch];
+        img.data[o + ch] = isFinite(v) ? bg[ch] * 0.62 + v * 0.38 : bg[ch];
+      }
+      img.data[o + 3] = 255;
+    }
+  }
+  const tmp = drawPlot.tmp || (drawPlot.tmp = document.createElement("canvas"));
+  tmp.width = GRID; tmp.height = GRID;
+  tmp.getContext("2d").putImageData(img, 0, 0);
+  pctx.imageSmoothingEnabled = true;
+  pctx.drawImage(tmp, 0, 0, W, H);
+
+  const cs = [css("--c0"), css("--c1"), css("--c2")];
+  state.data.X.forEach(([x, y], k) => {
+    const px = (x + 1.1) / 2.2 * W, py = (1.1 - y) / 2.2 * H;
+    pctx.beginPath(); pctx.arc(px, py, 7, 0, Math.PI * 2);
+    pctx.fillStyle = cs[state.data.y[k]]; pctx.fill();
+    pctx.lineWidth = 2; pctx.strokeStyle = css("--panel"); pctx.stroke();
+  });
+}
+
+function drawLoss() {
+  const dpr = window.devicePixelRatio || 1;
+  const cw = lossC.clientWidth, ch = lossC.clientHeight;
+  lossC.width = cw * dpr; lossC.height = ch * dpr;
+  lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  lctx.clearRect(0, 0, cw, ch);
+  const pad = { l: 34, r: 6, t: 8, b: 18 };
+  const maxY = 1.2;
+  lctx.font = "11px system-ui, sans-serif"; lctx.fillStyle = css("--muted"); lctx.strokeStyle = css("--line");
+  [0, 0.5, 1.0].forEach(v => {
+    const y = pad.t + (1 - v / maxY) * (ch - pad.t - pad.b);
+    lctx.beginPath(); lctx.moveTo(pad.l, y); lctx.lineTo(cw - pad.r, y); lctx.stroke();
+    lctx.fillText(v.toFixed(1), 6, y + 4);
+  });
+  lctx.fillText("loss over training steps", pad.l, ch - 4);
+  const h = state.history;
+  if (h.length < 2) return;
+  lctx.beginPath(); lctx.strokeStyle = css("--accent"); lctx.lineWidth = 2;
+  h.forEach((v, i) => {
+    const x = pad.l + i / (h.length - 1) * (cw - pad.l - pad.r);
+    const y = pad.t + (1 - Math.min(isFinite(v) ? v : maxY, maxY) / maxY) * (ch - pad.t - pad.b);
+    i ? lctx.lineTo(x, y) : lctx.moveTo(x, y);
+  });
+  lctx.stroke();
+}
+
+function doSteps(k) {
+  for (let i = 0; i < k; i++) {
+    state.last = trainStep(state.params, state.data.X, state.data.y, lr(), act());
+    state.step++;
+    state.history.push(state.last.loss);
+  }
+  // keep the loss chart light: thin the history once it gets long
+  if (state.history.length > 600) state.history = state.history.filter((_, i) => i % 2 === 0);
+}
+
+function loop() {
+  if (!state.running) return;
+  const t0 = performance.now();
+  let k = 0;
+  do { doSteps(1); k++; } while (performance.now() - t0 < 14 && k < 40);
+  updateStats(); drawPlot(); drawLoss();
+  if (state.step >= 20000) { toggle(false); return; }
+  requestAnimationFrame(loop);
+}
+function toggle(on) {
+  state.running = on;
+  $("btnTrain").textContent = on ? "Pause" : "Train";
+  $("btnStep").disabled = on;
+  if (on) requestAnimationFrame(loop);
+}
+
+$("btnTrain").onclick = () => toggle(!state.running);
+$("btnStep").onclick = () => { doSteps(1); updateStats(); drawPlot(); drawLoss(); };
+$("btnReset").onclick = () => reset(false);
+$("arch").onchange = () => reset(false);
+$("act").onchange = () => reset(false);
+$("noise").oninput = () => { updateStats(); };
+$("noise").onchange = () => reset(true);
+$("lr").oninput = updateStats;
+window.addEventListener("resize", drawLoss);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { drawPlot(); drawLoss(); });
+
+reset(true);
+</script>
+</body>
+</html>
