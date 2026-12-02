@@ -9,6 +9,8 @@ input (2) -> hidden (16, tanh) -> hidden (16, tanh) -> output (3, softmax)
 
 The network learns to sort 2D points into 3 interleaved spiral arms. A straight line can't separate them, so the network has to learn curved boundaries.
 
+**Try it in your browser:** https://knggoldeneye.github.io/mini-mlp/ trains the same network live, so you can watch it learn and play with the settings. The page is in [`docs/index.html`](docs/index.html).
+
 ## Run it
 
 ```bash

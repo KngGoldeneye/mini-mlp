@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mini-mlp: watch a tiny neural network learn</title>
+<meta name="description" content="A neural network with under 1000 parameters, written from scratch, training live in your browser.">
+<style>
+  :root {
+    --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e4e2dc;
+    --accent: #3157d5; --code-bg: #f3f1ec; --good: #1f8a4c; --bad: #c8382b;
+    --c0: #e4572e; --c1: #2a9d8f; --c2: #4062bb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141416; --panel: #1c1c1f; --ink: #ececef; --muted: #9a9aa2; --line: #2e2e33;
+      --accent: #7b96ff; --code-bg: #232327; --good: #4cc98a; --bad: #ff7a6b;
+      --c0: #ff7a52; --c1: #3cc4b3; --c2: #7b96ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1020px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.02em; }
+  h2 { font-size: 22px; margin: 48px 0 8px; letter-spacing: -0.01em; }
+  h3 { font-size: 16px; margin: 0 0 8px; }
+  p { margin: 0 0 12px; }
+  .lede { color: var(--muted); font-size: 18px; max-width: 700px; }
+  a { color: var(--accent); }
+  code { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-top: 16px; }
+  @media (max-width: 760px) { .card { padding: 14px; } }
+
+  /* experiments */
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; }
+  .presets button { font-size: 14px; padding: 6px 12px; }
+  .presets button.on { border-color: var(--accent); color: var(--accent); }
+  #presetNote { margin: 12px 0 0; color: var(--muted); min-height: 1.6em; }
+
+  .lab { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 24px; }
+  @media (max-width: 760px) { .lab { grid-template-columns: 1fr; } }
+  .plotwrap { position: relative; }
+  #plot { width: 100%; aspect-ratio: 1; border-radius: 8px; display: block; border: 1px solid var(--line); cursor: crosshair; }
+  #loss { width: 100%; height: 140px; display: block; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 14px; }
+  @media (max-width: 420px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+  .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; line-height: 1.3; display: block; }
+  .controls { display: grid; gap: 12px; margin-top: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 420px) { .two { grid-template-columns: 1fr; } }
+  label { font-size: 14px; color: var(--muted); }
+  select { font: inherit; font-size: 15px; width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  button { font: inherit; font-size: 15px; padding: 8px 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .field { display: grid; gap: 4px; }
+  .field .top { display: flex; justify-content: space-between; gap: 8px; }
+  .val { font-variant-numeric: tabular-nums; font-size: 14px; }
+  .warn { color: var(--bad); font-size: 14px; min-height: 1.4em; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  .ring { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; border: 2px solid var(--muted); }
+  .check { display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+
+  .tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+  @media (max-width: 860px) { .tools { grid-template-columns: 1fr; } }
+  .tools .card { margin-top: 0; }
+  .muted { color: var(--muted); font-size: 14px; }
+  #before { width: 100%; max-width: 260px; aspect-ratio: 1; border-radius: 8px; border: 1px solid var(--line); display: block; }
+  .bar { display: grid; grid-template-columns: 52px 1fr 52px; gap: 8px; align-items: center; font-size: 14px; margin-bottom: 6px; }
+  .bar .track { height: 12px; border-radius: 6px; background: var(--code-bg); overflow: hidden; }
+  .bar .fill { height: 100%; border-radius: 6px; width: 0; transition: width .15s; }
+  .bar .pct { text-align: right; font-variant-numeric: tabular-nums; }
+  #gcResult { font-size: 15px; margin-top: 10px; min-height: 3em; }
+  .good { color: var(--good); } .bad { color: var(--bad); }
+
+  ol.steps { padding-left: 22px; }
+  ol.steps li { margin-bottom: 14px; }
+  footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Watch a tiny neural network learn</h1>
+  <p class="lede">A neural network with fewer than 1000 parameters, written from scratch with no AI libraries, running right here in your browser.
+  It learns to tell which of three spiral arms a dot belongs to. Nothing to install: press <b>Train</b>.</p>
+
+  <section class="card" aria-label="Experiments">
+    <h3>One-click experiments</h3>
+    <div class="presets" id="presets"></div>
+    <p id="presetNote"></p>
+  </section>
+
+  <section class="card lab" aria-label="Interactive demo">
+    <div class="plotwrap">
+      <canvas id="plot" width="840" height="840" aria-label="Decision regions and training points. Click anywhere to ask the model about that spot."></canvas>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--c0)"></span>arm 0</span>
+        <span><span class="dot" style="background:var(--c1)"></span>arm 1</span>
+        <span><span class="dot" style="background:var(--c2)"></span>arm 2</span>
+        <span><span class="ring"></span>test points (never trained on)</span>
+      </div>
+      <p class="muted" style="margin-top:6px">Shaded background = the model's guess for that spot. <b>Click anywhere</b> to ask the model about a point.</p>
+    </div>
+    <div>
+      <div class="stats">
+        <div class="stat"><b id="sEpoch">0</b><span>training steps</span></div>
+        <div class="stat"><b id="sLoss">–</b><span>loss (lower is better)</span></div>
+        <div class="stat"><b id="sAcc">–</b><span>accuracy on training dots</span></div>
+        <div class="stat"><b id="sTest">–</b><span>accuracy on test dots</span></div>
+      </div>
+      <canvas id="loss" width="500" height="140" aria-label="Loss over time for training and test data"></canvas>
+      <div class="controls">
+        <div class="row">
+          <button id="btnTrain" class="primary">Train</button>
+          <button id="btnStep">One step</button>
+          <button id="btnReset">Reset weights</button>
+        </div>
+        <div class="field">
+          <div class="top"><label for="arch">Network shape</label><span class="val" id="pcount"></span></div>
+          <select id="arch">
+            <option value="">2 → 3 (no hidden layer)</option>
+            <option value="4">2 → 4 → 3</option>
+            <option value="16">2 → 16 → 3</option>
+            <option value="16,16" selected>2 → 16 → 16 → 3 (same as mlp.py)</option>
+            <option value="24,24">2 → 24 → 24 → 3</option>
+            <option value="8,8,8,8">2 → 8 → 8 → 8 → 8 → 3</option>
+          </select>
+        </div>
+        <div class="field">
+          <div class="top"><label for="lr">Learning rate (step size)</label><span class="val" id="lrVal"></span></div>
+          <input type="range" id="lr" min="-2" max="0.8" step="0.05" value="-0.30103">
+        </div>
+        <div class="two">
+          <div class="field">
+            <label for="act">Activation function</label>
+            <select id="act">
+              <option value="tanh" selected>tanh (same as mlp.py)</option>
+              <option value="relu">ReLU</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="batch">Batch size</label>
+            <select id="batch">
+              <option value="0" selected>All 300 dots (same as mlp.py)</option>
+              <option value="32">32 random dots</option>
+              <option value="8">8 random dots</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <div class="top"><label for="noise">Data noise</label><span class="val" id="noiseVal"></span></div>
+          <input type="range" id="noise" min="0" max="0.6" step="0.05" value="0.2">
+        </div>
+        <label class="check"><input type="checkbox" id="zeroInit"> Start every weight at exactly 0</label>
+        <div class="warn" id="warn"></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="tools">
+    <section class="card" aria-label="Before training">
+      <h3>Before training</h3>
+      <p class="muted">What the model guessed with its random starting weights. Compare it with the big picture above.</p>
+      <canvas id="before" width="420" height="420"></canvas>
+    </section>
+
+    <section class="card" aria-label="Ask the model">
+      <h3>Ask the model about a point</h3>
+      <p class="muted" id="askWhere">Click anywhere on the big picture.</p>
+      <div id="bars"></div>
+      <p class="muted" id="askAnswer"></p>
+    </section>
+
+    <section class="card" aria-label="Gradient check">
+      <h3>Gradient check</h3>
+      <p class="muted">Is the backpropagation maths right? This nudges 15 random weights up and down, measures how the loss changes, and compares that with what backprop calculated.</p>
+      <div class="row">
+        <button id="btnGC">Run gradient check</button>
+      </div>
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="breakBP"> Break backprop on purpose</label>
+      <div id="gcResult"></div>
+    </section>
+  </div>
+
+  <h2>How one training step works</h2>
+  <ol class="steps">
+    <li><b>Forward pass.</b> Each dot goes through the layers. Each layer computes a weighted sum, <code>z = a·W + b</code>, then squashes it with
+      <code>tanh</code>. The last layer uses <code>softmax</code> to turn its three scores into probabilities that add up to 1.</li>
+    <li><b>Loss.</b> For each dot we look at the probability the model gave to the <i>correct</i> arm and take <code>−log</code> of it.
+      If it was 100% sure and right, that's 0. Random guessing between 3 arms gives about 1.10, which is where training starts.</li>
+    <li><b>Backward pass (backpropagation).</b> Using the chain rule from calculus, we work backwards from the loss to find, for every single parameter,
+      "if I increase this a tiny bit, does the loss go up or down, and by how much?" That number is the <i>gradient</i>. The gradient check above tests this maths.</li>
+    <li><b>Update.</b> Move every parameter a small step against its gradient: <code>W = W − learning_rate × gradient</code>. That's gradient descent.</li>
+  </ol>
+  <p>That's the whole idea. The models behind chatbots repeat exactly these four steps, just with billions of parameters instead of a few hundred.</p>
+
+  <h2>Training dots vs test dots</h2>
+  <p>The filled dots are what the model learns from. The hollow rings are <b>test dots</b> drawn from the same spirals, which the model never trains on.
+  Test accuracy tells you whether the model really learned the spiral shape or just memorised the training dots. When training accuracy keeps climbing
+  but test accuracy stalls or drops, that's called <b>overfitting</b>. Try the "Overfitting" experiment to see it.</p>
+
+  <h2>Batch size</h2>
+  <p>With "All 300 dots", every step looks at the whole dataset before moving (that's what <code>mlp.py</code> does). Real models have far too much data for that,
+  so each step looks at a small random handful instead, a <b>mini-batch</b>. Each step is cheaper but noisier, so the loss line gets wobbly while still heading down.</p>
+
+  <h2>Read the code</h2>
+  <p>Everything on this page is in the page itself (view the page source to read the JavaScript). The original Python version lives in
+  <a href="https://github.com/KngGoldeneye/mini-mlp/blob/HEAD/mlp.py"><code>mlp.py</code></a>: one file, NumPy only, every step commented.
+  You don't need to run it, but it's the best way to read how each piece works.</p>
+
+  <footer>mini-mlp · a from-scratch neural network for learning · <a href="https://github.com/KngGoldeneye/mini-mlp">source on GitHub</a></footer>
+</main>
+
+<script>
+"use strict";
+// ===========================================================================
+// The same network as mlp.py, written in plain JavaScript.
+// ===========================================================================
+const MAX_PARAMS = 1000;
+const NUM_CLASSES = 3;
+
+// Small seeded random number generator.
+let seed = 1;
+function rand() { // mulberry32
+  seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+}
+function randn() { // normal distribution (Box-Muller)
+  return Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand());
+}
+
+// 1. DATA ---------------------------------------------------------------
+function makeSpirals(perClass, noise, randomRadius) {
+  const X = [], y = [];
+  for (let c = 0; c < NUM_CLASSES; c++) {
+    for (let i = 0; i < perClass; i++) {
+      const f = randomRadius ? rand() : i / (perClass - 1);
+      const t = c * 4 + 4 * f + randn() * noise;
+      X.push([f * Math.sin(t), f * Math.cos(t)]);
+      y.push(c);
+    }
+  }
+  return { X, y };
+}
+
+// 2. PARAMETERS ---------------------------------------------------------
+// W[i][j]: weight from input i to neuron j. b[j]: that neuron's bias.
+function initParams(sizes, zero) {
+  const layers = [];
+  for (let l = 0; l < sizes.length - 1; l++) {
+    const nIn = sizes[l], nOut = sizes[l + 1];
+    const W = [], b = new Array(nOut).fill(0);
+    for (let i = 0; i < nIn; i++) {
+      W.push([]);
+      for (let j = 0; j < nOut; j++) W[i].push(zero ? 0 : randn() / Math.sqrt(nIn)); // Xavier init
+    }
+    layers.push({ W, b, nIn, nOut });
+  }
+  return layers;
+}
+const countParams = sizes => sizes.slice(1).reduce((s, n, l) => s + sizes[l] * n + n, 0);
+
+// 3. FORWARD PASS -------------------------------------------------------
+const ACT = {
+  tanh: { f: z => Math.tanh(z), df: a => 1 - a * a },       // derivative written using the output a
+  relu: { f: z => (z > 0 ? z : 0), df: a => (a > 0 ? 1 : 0) },
+};
+function forward(params, x, act) {
+  let a = x;
+  const cache = [a];
+  params.forEach((L, l) => {
+    const z = new Array(L.nOut);
+    for (let j = 0; j < L.nOut; j++) {
+      let s = L.b[j];
+      for (let i = 0; i < L.nIn; i++) s += a[i] * L.W[i][j];
+      z[j] = s;
+    }
+    if (l === params.length - 1) { // softmax
+      const m = Math.max(...z);
+      const e = z.map(v => Math.exp(v - m));
+      const sum = e.reduce((p, q) => p + q, 0);
+      a = e.map(v => v / sum);
+    } else {
+      a = z.map(ACT[act].f);
+    }
+    cache.push(a);
+  });
+  return cache; // last entry = probabilities
+}
+const argmax = v => v.indexOf(Math.max(...v));
+
+// 4. LOSS (and accuracy) over a whole dataset ----------------------------
+function evaluate(params, X, y, act) {
+  let loss = 0, correct = 0;
+  for (let k = 0; k < X.length; k++) {
+    const probs = forward(params, X[k], act).at(-1);
+    loss += -Math.log(probs[y[k]] + 1e-12);
+    if (argmax(probs) === y[k]) correct++;
+  }
+  return { loss: loss / X.length, acc: correct / X.length };
+}
+
+// 5. BACKWARD PASS: gradients of the average loss over the given dots -----
+function gradients(params, X, y, idx, act, broken) {
+  const n = idx.length;
+  const gW = params.map(L => L.W.map(row => row.map(() => 0)));
+  const gb = params.map(L => L.b.map(() => 0));
+  for (const k of idx) {
+    const cache = forward(params, X[k], act);
+    const probs = cache.at(-1);
+    // softmax + cross-entropy gradient: probs - one_hot(y), averaged over n
+    let dz = probs.map((p, j) => (p - (j === y[k] ? 1 : 0)) / n);
+    for (let l = params.length - 1; l >= 0; l--) {
+      const L = params[l], aPrev = cache[l];
+      for (let i = 0; i < L.nIn; i++)
+        for (let j = 0; j < L.nOut; j++) gW[l][i][j] += aPrev[i] * dz[j];
+      for (let j = 0; j < L.nOut; j++) gb[l][j] += dz[j];
+      if (l > 0) {
+        const dPrev = new Array(L.nIn);
+        for (let i = 0; i < L.nIn; i++) {
+          let s = 0;
+          for (let j = 0; j < L.nOut; j++) s += dz[j] * L.W[i][j];
+          // "broken" uses a wrong derivative (1 - a instead of 1 - a²) to show the gradient check catching it
+          dPrev[i] = s * (broken ? 1 - aPrev[i] : ACT[act].df(aPrev[i]));
+        }
+        dz = dPrev;
+      }
+    }
+  }
+  return { gW, gb };
+}
+
+// 6. UPDATE: gradient descent --------------------------------------------
+function sgdStep(params, g, lr) {
+  params.forEach((L, l) => {
+    for (let i = 0; i < L.nIn; i++)
+      for (let j = 0; j < L.nOut; j++) L.W[i][j] -= lr * g.gW[l][i][j];
+    for (let j = 0; j < L.nOut; j++) L.b[j] -= lr * g.gb[l][j];
+  });
+}
+
+// Extra: gradient check (same idea as gradient_check in mlp.py) ------------
+function gradientCheck(params, X, y, act, broken, samples = 15, eps = 1e-5) {
+  const all = X.map((_, k) => k);
+  const g = gradients(params, X, y, all, act, broken);
+  const rows = [];
+  let worst = 0;
+  for (let s = 0; s < samples; s++) {
+    const l = Math.floor(Math.random() * params.length), L = params[l];
+    const i = Math.floor(Math.random() * L.nIn), j = Math.floor(Math.random() * L.nOut);
+    const old = L.W[i][j];
+    L.W[i][j] = old + eps; const lp = evaluate(params, X, y, act).loss;
+    L.W[i][j] = old - eps; const lm = evaluate(params, X, y, act).loss;
+    L.W[i][j] = old;
+    const numeric = (lp - lm) / (2 * eps), analytic = g.gW[l][i][j];
+    const rel = Math.abs(numeric - analytic) / Math.max(1e-8, Math.abs(numeric) + Math.abs(analytic));
+    worst = Math.max(worst, rel);
+    rows.push({ l, i, j, numeric, analytic, rel });
+  }
+  return { worst, rows };
+}
+
+// ===========================================================================
+// UI
+// ===========================================================================
+const $ = id => document.getElementById(id);
+const plot = $("plot"), pctx = plot.getContext("2d");
+const lossC = $("loss"), lctx = lossC.getContext("2d");
+const beforeC = $("before");
+const state = { params: null, train: null, test: null, sizes: null, step: 0,
+  history: [], testHistory: [], running: false, last: null, lastTest: null, probe: null };
+
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function hexToRgb(h) { const v = h.replace("#", ""); return [0, 2, 4].map(i => parseInt(v.slice(i, i + 2), 16)); }
+const lr = () => Math.pow(10, +$("lr").value);
+const act = () => $("act").value;
+
+function readSizes() {
+  const hidden = $("arch").value ? $("arch").value.split(",").map(Number) : [];
+  return [2, ...hidden, NUM_CLASSES];
+}
+
+function makeData() {
+  const keep = seed;
+  const noise = +$("noise").value;
+  seed = 12345; state.train = makeSpirals(100, noise, false);   // 300 training dots, like mlp.py
+  seed = 777;   state.test = makeSpirals(30, noise, true);      // 90 test dots the model never trains on
+  seed = keep;
+}
+
+function reset(newData) {
+  toggle(false);
+  state.sizes = readSizes();
+  const n = countParams(state.sizes);
+  $("pcount").textContent = n + " parameters";
+  if (n > MAX_PARAMS) { $("warn").textContent = `${n} parameters is over the ${MAX_PARAMS} limit.`; return; }
+  seed = (Math.random() * 1e9) | 0;
+  if (newData || !state.train) makeData();
+  state.params = initParams(state.sizes, $("zeroInit").checked);
+  state.step = 0; state.history = []; state.testHistory = [];
+  measure();
+  $("warn").textContent = "";
+  updateStats(); drawPlot(); drawLoss(); drawRegions(beforeC, false); updateProbe();
+  $("gcResult").textContent = "";
+}
+
+function measure() {
+  state.last = evaluate(state.params, state.train.X, state.train.y, act());
+  state.lastTest = evaluate(state.params, state.test.X, state.test.y, act());
+  state.history.push(state.last.loss);
+  state.testHistory.push(state.lastTest.loss);
+  if (state.history.length > 600) {
+    state.history = state.history.filter((_, i) => i % 2 === 0);
+    state.testHistory = state.testHistory.filter((_, i) => i % 2 === 0);
+  }
+}
+
+const fmtLoss = v => (isFinite(v) ? v.toFixed(3) : "∞");
+function updateStats() {
+  $("sEpoch").textContent = state.step.toLocaleString();
+  $("sLoss").textContent = state.last ? fmtLoss(state.last.loss) : "–";
+  $("sAcc").textContent = state.last ? (state.last.acc * 100).toFixed(1) + "%" : "–";
+  $("sTest").textContent = state.lastTest ? (state.lastTest.acc * 100).toFixed(1) + "%" : "–";
+  $("lrVal").textContent = lr().toPrecision(2);
+  $("noiseVal").textContent = (+$("noise").value).toFixed(2);
+}
+
+const GRID = 70;
+function drawRegions(canvas, withPoints) {
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  const colors = [css("--c0"), css("--c1"), css("--c2")].map(hexToRgb);
+  const bg = hexToRgb(css("--panel"));
+  const img = ctx.createImageData(GRID, GRID);
+  for (let gy = 0; gy < GRID; gy++) {
+    for (let gx = 0; gx < GRID; gx++) {
+      const x = -1.1 + 2.2 * (gx + 0.5) / GRID, y = 1.1 - 2.2 * (gy + 0.5) / GRID;
+      const probs = forward(state.params, [x, y], act()).at(-1);
+      // blend the class colours by probability, then fade toward the background
+      const o = (gy * GRID + gx) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        let v = 0;
+        for (let c = 0; c < 3; c++) v += probs[c] * colors[c][ch];
+        img.data[o + ch] = isFinite(v) ? bg[ch] * 0.62 + v * 0.38 : bg[ch];
+      }
+      img.data[o + 3] = 255;
+    }
+  }
+  const tmp = drawRegions.tmp || (drawRegions.tmp = document.createElement("canvas"));
+  tmp.width = GRID; tmp.height = GRID;
+  tmp.getContext("2d").putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(tmp, 0, 0, W, H);
+
+  const cs = [css("--c0"), css("--c1"), css("--c2")];
+  const r = W / 120;
+  const toPx = (x, y) => [(x + 1.1) / 2.2 * W, (1.1 - y) / 2.2 * H];
+  state.train.X.forEach(([x, y], k) => {
+    const [px, py] = toPx(x, y);
+    ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fillStyle = cs[state.train.y[k]]; ctx.fill();
+    ctx.lineWidth = r / 3.5; ctx.strokeStyle = css("--panel"); ctx.stroke();
+  });
+  if (!withPoints) return;
+  state.test.X.forEach(([x, y], k) => {
+    const [px, py] = toPx(x, y);
+    ctx.beginPath(); ctx.arc(px, py, r * 1.1, 0, Math.PI * 2);
+    ctx.lineWidth = r / 1.6; ctx.strokeStyle = cs[state.test.y[k]]; ctx.stroke();
+  });
+  if (state.probe) {
+    const [px, py] = toPx(...state.probe);
+    ctx.lineWidth = r / 2; ctx.strokeStyle = css("--ink");
+    ctx.beginPath(); ctx.moveTo(px - 2.2 * r, py); ctx.lineTo(px + 2.2 * r, py);
+    ctx.moveTo(px, py - 2.2 * r); ctx.lineTo(px, py + 2.2 * r); ctx.stroke();
+    ctx.beginPath(); ctx.arc(px, py, 1.4 * r, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+const drawPlot = () => drawRegions(plot, true);
+
+function drawLoss() {
+  const dpr = window.devicePixelRatio || 1;
+  const cw = lossC.clientWidth, ch = lossC.clientHeight;
+  lossC.width = cw * dpr; lossC.height = ch * dpr;
+  lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  lctx.clearRect(0, 0, cw, ch);
+  const pad = { l: 30, r: 6, t: 8, b: 20 };
+  const maxY = 1.2;
+  lctx.font = "11px system-ui, sans-serif"; lctx.fillStyle = css("--muted"); lctx.strokeStyle = css("--line"); lctx.lineWidth = 1;
+  [0, 0.5, 1.0].forEach(v => {
+    const y = pad.t + (1 - v / maxY) * (ch - pad.t - pad.b);
+    lctx.beginPath(); lctx.moveTo(pad.l, y); lctx.lineTo(cw - pad.r, y); lctx.stroke();
+    lctx.fillText(v.toFixed(1), 4, y + 4);
+  });
+  // legend
+  lctx.fillStyle = css("--accent"); lctx.fillRect(pad.l, ch - 10, 14, 3);
+  lctx.fillStyle = css("--muted"); lctx.fillText("training loss", pad.l + 18, ch - 5);
+  lctx.setLineDash([4, 3]); lctx.strokeStyle = css("--muted");
+  lctx.beginPath(); lctx.moveTo(pad.l + 110, ch - 8.5); lctx.lineTo(pad.l + 124, ch - 8.5); lctx.stroke(); lctx.setLineDash([]);
+  lctx.fillText("test loss", pad.l + 128, ch - 5);
+  const line = (h, color, dash, width) => {
+    if (h.length < 2) return;
+    lctx.beginPath(); lctx.strokeStyle = color; lctx.lineWidth = width; lctx.setLineDash(dash);
+    h.forEach((v, i) => {
+      const x = pad.l + i / (h.length - 1) * (cw - pad.l - pad.r);
+      const y = pad.t + (1 - Math.min(isFinite(v) ? v : maxY, maxY) / maxY) * (ch - pad.t - pad.b);
+      i ? lctx.lineTo(x, y) : lctx.moveTo(x, y);
+    });
+    lctx.stroke(); lctx.setLineDash([]);
+  };
+  line(state.testHistory, css("--muted"), [4, 3], 1.5);
+  line(state.history, css("--accent"), [], 2);
+}
+
+function pickBatch() {
+  const n = state.train.X.length, bs = +$("batch").value;
+  if (!bs) return state.train.X.map((_, k) => k);
+  const idx = [];
+  for (let i = 0; i < bs; i++) idx.push(Math.floor(Math.random() * n));
+  return idx;
+}
+function oneStep() {
+  const g = gradients(state.params, state.train.X, state.train.y, pickBatch(), act(), false);
+  sgdStep(state.params, g, lr());
+  state.step++;
+}
+
+function loop() {
+  if (!state.running) return;
+  const t0 = performance.now();
+  const smallBatch = +$("batch").value > 0;
+  let k = 0;
+  do {
+    oneStep(); k++;
+    if (!smallBatch || k % 8 === 0) measure();
+  } while (performance.now() - t0 < 14 && k < (smallBatch ? 400 : 40));
+  updateStats(); drawPlot(); drawLoss(); updateProbe();
+  if (state.step >= 30000) { toggle(false); return; }
+  requestAnimationFrame(loop);
+}
+function toggle(on) {
+  state.running = on;
+  $("btnTrain").textContent = on ? "Pause" : "Train";
+  $("btnStep").disabled = on;
+  if (on) requestAnimationFrame(loop);
+}
+
+// Ask the model about a clicked point ------------------------------------
+function updateProbe() {
+  const bars = $("bars");
+  if (!state.probe) { bars.innerHTML = ""; $("askAnswer").textContent = ""; return; }
+  const [x, y] = state.probe;
+  const probs = forward(state.params, [x, y], act()).at(-1);
+  $("askWhere").textContent = `Point (${x.toFixed(2)}, ${y.toFixed(2)}): the model's probabilities are`;
+  if (!bars.children.length) {
+    bars.innerHTML = [0, 1, 2].map(c =>
+      `<div class="bar"><span>arm ${c}</span><div class="track"><div class="fill" style="background:var(--c${c})"></div></div><span class="pct"></span></div>`).join("");
+  }
+  [...bars.children].forEach((row, c) => {
+    const p = isFinite(probs[c]) ? probs[c] : 0;
+    row.querySelector(".fill").style.width = (p * 100).toFixed(1) + "%";
+    row.querySelector(".pct").textContent = (p * 100).toFixed(1) + "%";
+  });
+  const best = argmax(probs), conf = probs[best];
+  $("askAnswer").textContent = !isFinite(conf) ? "The model has blown up, so it can't answer. Reset it."
+    : conf > 0.9 ? `It's confident this is arm ${best}.`
+    : conf > 0.6 ? `It thinks arm ${best}, but isn't sure.`
+    : "It's really unsure about this spot.";
+}
+plot.addEventListener("click", e => {
+  const r = plot.getBoundingClientRect();
+  const x = -1.1 + 2.2 * (e.clientX - r.left) / r.width;
+  const y = 1.1 - 2.2 * (e.clientY - r.top) / r.height;
+  state.probe = [x, y];
+  updateProbe(); drawPlot();
+});
+
+// Gradient check -----------------------------------------------------------
+$("btnGC").onclick = () => {
+  const broken = $("breakBP").checked;
+  const { worst, rows } = gradientCheck(state.params, state.train.X, state.train.y, act(), broken);
+  const ok = worst < 1e-4;
+  const ex = rows.reduce((a, b) => (b.rel > a.rel ? b : a)); // show the worst-matching weight
+  $("gcResult").innerHTML =
+    `<b class="${ok ? "good" : "bad"}">${ok ? "✓ Backprop is correct." : "✗ Problem! Backprop disagrees with the measurement."}</b><br>` +
+    `<span class="muted">Worst relative error: ${worst.toExponential(1)}. ` +
+    `Example: layer ${ex.l + 1}, weight [${ex.i}][${ex.j}]: measured ${ex.numeric.toFixed(6)}, backprop said ${ex.analytic.toFixed(6)}.</span>` +
+    (state.sizes.length === 2 && broken ? `<br><span class="muted">(With no hidden layer there's no derivative to break, so it still passes.)</span>` : "");
+};
+
+// One-click experiments ------------------------------------------------------
+const DEFAULTS = { arch: "16,16", lr: 0.5, act: "tanh", batch: "0", noise: 0.2, zero: false };
+const PRESETS = [
+  { name: "Default (mlp.py)", note: "The same setup as mlp.py: two hidden layers of 16, tanh, learning rate 0.5. Watch the regions curl into spirals.", set: {} },
+  { name: "No hidden layer", note: "Without a hidden layer the network can only draw straight lines, so it gets stuck around 50% accuracy. Hidden layers are what let it bend.", set: { arch: "" } },
+  { name: "Too few neurons", note: "One hidden layer of just 4 neurons. It learns something, but the boundaries are rough and it misses the ends of the spirals.", set: { arch: "4" } },
+  { name: "Learning rate too big", note: "Each step is so big it overshoots the answer. The loss jumps around or blows up and accuracy collapses.", set: { lr: 5 } },
+  { name: "Learning rate too small", note: "Each step is tiny, so learning crawls. It is heading the right way, just very slowly.", set: { lr: 0.01 } },
+  { name: "All weights start at 0", note: "Every neuron starts identical, gets identical updates, and stays identical forever, so the network can't learn the spirals. This is why weights start random.", set: { zero: true } },
+  { name: "ReLU", note: "ReLU is made of straight pieces, so the boundaries become sharp-edged shapes instead of smooth curves.", set: { act: "relu" } },
+  { name: "Mini-batches", note: "Each step looks at only 8 random dots instead of all 300. Steps are cheap but noisy, so the loss line wobbles while it falls.", set: { batch: "8", lr: 0.3 } },
+  { name: "Overfitting", note: "Very noisy data and a bigger network. Training accuracy keeps climbing as the model memorises noise, but test accuracy (the hollow rings) stalls, and test loss may start to rise.", set: { noise: 0.55, arch: "24,24", lr: 0.8 } },
+];
+function applyPreset(p, btn) {
+  const s = { ...DEFAULTS, ...p.set };
+  $("arch").value = s.arch; $("lr").value = Math.log10(s.lr); $("act").value = s.act;
+  $("batch").value = s.batch; $("noise").value = s.noise; $("zeroInit").checked = s.zero;
+  document.querySelectorAll("#presets button").forEach(b => b.classList.toggle("on", b === btn));
+  $("presetNote").textContent = p.note;
+  reset(true);
+  toggle(true);
+}
+PRESETS.forEach(p => {
+  const b = document.createElement("button");
+  b.textContent = p.name;
+  b.onclick = () => applyPreset(p, b);
+  $("presets").appendChild(b);
+});
+const clearPreset = () => { document.querySelectorAll("#presets button").forEach(b => b.classList.remove("on")); $("presetNote").textContent = ""; };
+
+$("btnTrain").onclick = () => toggle(!state.running);
+$("btnStep").onclick = () => { oneStep(); measure(); updateStats(); drawPlot(); drawLoss(); updateProbe(); };
+$("btnReset").onclick = () => reset(false);
+["arch", "act", "zeroInit"].forEach(id => $(id).addEventListener("change", () => { clearPreset(); reset(false); }));
+$("batch").addEventListener("change", clearPreset);
+$("noise").oninput = updateStats;
+$("noise").onchange = () => { clearPreset(); reset(true); };
+$("lr").oninput = updateStats;
+window.addEventListener("resize", drawLoss);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { drawPlot(); drawLoss(); drawRegions(beforeC, false); });
+
+reset(true);
+</script>
+</body>
+</html>
